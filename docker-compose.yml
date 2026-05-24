@@ -1,0 +1,93 @@
+version: '3.9'
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: journal_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-journal}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-journal_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-journal_db}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - '5432:5432'
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U ${POSTGRES_USER:-journal} -d ${POSTGRES_DB:-journal_db}']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - journal_net
+
+  # ── Migrations + Seed (one-shot) ────────────────────────────────────────────
+  migrate:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: journal_migrate
+    environment:
+      APP_MODE: migrate
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${POSTGRES_USER:-journal}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-journal_pass}
+      DATABASE_NAME: ${POSTGRES_DB:-journal_db}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - journal_net
+    restart: 'no'
+
+  # ── NestJS backend ──────────────────────────────────────────────────────────
+  backend:
+    build:
+      context: ./apps/backend
+      dockerfile: Dockerfile
+    container_name: journal_backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      DATABASE_HOST: postgres
+      DATABASE_PORT: 5432
+      DATABASE_USER: ${POSTGRES_USER:-journal}
+      DATABASE_PASSWORD: ${POSTGRES_PASSWORD:-journal_pass}
+      DATABASE_NAME: ${POSTGRES_DB:-journal_db}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-change_me_access}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-change_me_refresh}
+      JWT_ACCESS_EXPIRES: ${JWT_ACCESS_EXPIRES:-15m}
+      JWT_REFRESH_EXPIRES: ${JWT_REFRESH_EXPIRES:-7d}
+    ports:
+      - '3001:3001'
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - journal_net
+
+  # ── React frontend ──────────────────────────────────────────────────────────
+  frontend:
+    build:
+      context: ./apps/frontend
+      dockerfile: Dockerfile
+    container_name: journal_frontend
+    restart: unless-stopped
+    ports:
+      - '80:80'
+    depends_on:
+      - backend
+    networks:
+      - journal_net
+
+volumes:
+  postgres_data:
+
+networks:
+  journal_net:
+    driver: bridge
